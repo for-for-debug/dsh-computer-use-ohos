@@ -1,0 +1,7 @@
+# dsh-computer-use-ohos —— DSH bundle patch 层
+#
+# 这一行把插件挂进 profile。插件自己注册 12 个 ohoscu_* 工具（不经过 MCP 桥），
+# 并尽力占用 ctx.computerUse 的 provider 槽位（槽位被内置 CUA 占了也不影响工具）。
+- insert:
+    - id: ohos-computer-use
+      name: dsh-computer-use-ohos

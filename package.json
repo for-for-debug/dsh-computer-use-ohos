@@ -1,0 +1,57 @@
+{
+  "name": "dsh-computer-use-ohos",
+  "version": "0.8.0",
+  "description": "HarmonyOS PC computer use for DeepSeek Harness: accessibility tree, input injection, screenshots, app lifecycle, plus PC-native window management, multi-display (cast/extended screen) and multi-device (hdc targets) — the HarmonyOS adaptation of dsh-computer-use-win.",
+  "type": "module",
+  "main": "lib/index.mjs",
+  "exports": {
+    ".": "./lib/index.mjs",
+    "./lib/*": "./lib/*",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "ohoscu": "bin/ohoscu.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "SECURITY.md",
+    "bin",
+    "cordis.patch.yml",
+    "docs",
+    "lib",
+    "scripts",
+    "test"
+  ],
+  "scripts": {
+    "selftest": "node test/selftest.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "computer-use",
+    "harmonyos",
+    "ohos",
+    "uitest",
+    "accessibility"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/for-for-debug/dsh-computer-use-ohos.git"
+  },
+  "bugs": {
+    "url": "https://github.com/for-for-debug/dsh-computer-use-ohos/issues"
+  },
+  "homepage": "https://github.com/for-for-debug/dsh-computer-use-ohos#readme"
+}

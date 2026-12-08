@@ -1,0 +1,18 @@
+dsh-computer-use-ohos
+Copyright (c) 2026 dsh-computer-use-ohos authors
+Licensed under the MIT License (see LICENSE).
+
+本仓库包含由第三方开发工具包派生的数据：
+
+lib/keycodes.data.mjs
+  由 tools/gen-keycodes.mjs 从 HarmonyOS / OpenHarmony SDK 的
+  ets/api/@ohos.multimodalInput.keyCode.d.ts 生成（353 个键值常量）。
+  源项目：OpenHarmony (https://gitee.com/openharmony)，许可证：Apache License 2.0。
+  该文件只包含枚举名与整数值（事实性数据），生成脚本 tools/gen-keycodes.mjs 一并提供，
+  以便自行从所持 SDK 重新生成。
+
+test/fixtures/layout.json
+  设备无障碍树的采样快照，用于离线测试解析器。已核对：其中只含通用界面文本
+  （终端 / HiShell / 搜索 / 时间），不含账号、文件名或对话内容。
+
+除上述两项外，其余代码与文档为本项目原创。
