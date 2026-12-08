@@ -431,3 +431,14 @@ worker 是 `nohup` 起的，**文件中继死掉后它仍然活着**（实测：
 
 **下一步才有意义的方向**：把"每次请求两次连接"改成**一条长连接**（shell 侧需要一个能持有 socket 的运行时，
 netcat 一次性模式做不到）。否则 TCP 这一层只带来解耦收益（worker 独立于文件中继），没有延迟收益。
+
+### 持久 socket 运行时的候选（2026-12-08 调查）
+
+| 候选 | 状态 |
+|---|---|
+| GitHub 上的 `socat` / `static-binaries` / `ncat` | 检索无可用结果（`gh search repos` 这三组查询均 0 命中）；设备上也没有 socat（只有 `/bin/netcat`、`/bin/toybox`、`/bin/telnet`） |
+| **本机 CLT 自带的 Node** `/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/node/bin/node` | **最有希望**，未验证：若 HiShell 域能 exec 它，就能写一个持久的 Node worker —— 一条长连接 + 直接 exec `uitest`（`uitest uiInput help` 在 shell 域实测可执行），延迟预期 30–50ms |
+| 自带 agent 二进制（uitest-sdk 的 `agent.so`） | 不采用：从 DevEco Testing 抽取，来源与许可不适合分发 |
+
+验证方式已加进中继：`op=probe-local`，在**中继进程自身域**里跑命令并写 `$QUEUE/probe-local.log`。
+（首次运行 `json_str` 取值没拿到命令，日志为空 —— 探针本身有 bug，结论待补。）
