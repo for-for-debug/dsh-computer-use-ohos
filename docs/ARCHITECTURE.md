@@ -406,3 +406,28 @@ $ ls -ld /data/local/tmp                                → 可读写
 
 下一步只有一条：让插件把 worker 脚本**复制到 shell 能读的目录**（队列目录或 `/data/local/tmp`），
 再由现有中继用 `shell` 能力就地启动。这一步很小，但要一次完整的端到端验证。
+
+### 反向 TCP 打通了，但 netcat 一次性连接没比文件快（实测）
+
+结论先给：**协议通了、worker 能由中继自己拉起、动作全部真实可用**，但用 `netcat` 每次连接一个来回，
+单次成本约 250ms，两次连接 ≈ 500ms，和文件队列（520ms）打平。
+
+```
+TCP ping:  527 / 596 / 614 ms        （一次请求 = 两次 netcat 连接：GET + RES）
+文件 ping: 518 / 517 / 627 ms
+TCP tree:  2070 ms（522 节点，动作本身占 ~1.9s）
+```
+
+**重要发现（纠正之前那句过头的结论）**：看不见仓库目录的是 **`hdc shell`**（插件 `shell` 能力走的通道），
+**不是** HiShell 里的中继进程——中继一直能读写 `/storage/Users/currentUser/DSHM/.ohoscu`。
+所以 worker 由中继派生即可：
+
+```
+op=tcp-up   →  中继 nohup sh $SCRIPT_PATH --tcp --tcp-port 8901 &
+```
+
+实测有效：`bootstrapTcp()` 发一条 `tcp-up`，worker 连上 bridge，然后 `ping/tree` 全走 TCP 成功。
+worker 是 `nohup` 起的，**文件中继死掉后它仍然活着**（实测：中继心跳停 18s，TCP 依旧 ping/tree 正常）。
+
+**下一步才有意义的方向**：把"每次请求两次连接"改成**一条长连接**（shell 侧需要一个能持有 socket 的运行时，
+netcat 一次性模式做不到）。否则 TCP 这一层只带来解耦收益（worker 独立于文件中继），没有延迟收益。

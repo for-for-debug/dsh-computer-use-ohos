@@ -242,6 +242,16 @@ run_request() { # $1 = req 文件
   }
 
   case "$OP" in
+    tcp-up)
+      # 由中继自己拉起 TCP worker：它和本进程同域，能看见仓库里的脚本
+      TCPW_PORT=$(json_str "$F" port)
+      [ -n "$TCPW_PORT" ] || TCPW_PORT="$TCP_PORT"
+      nohup sh "$SCRIPT_PATH" --queue "$QUEUE" --tcp --tcp-port "$TCPW_PORT" >> "$QUEUE/relay.log" 2>&1 &
+      step "echo spawned-tcp-worker port=$TCPW_PORT pid=$!"
+      ;;
+    tcp-down)
+      step "kill \$(pgrep -f 'ohoscu-relay.sh --tcp' 2>/dev/null) 2>/dev/null; echo tcp-down"
+      ;;
     ping)
       step "echo relay-ok"
       ;;
