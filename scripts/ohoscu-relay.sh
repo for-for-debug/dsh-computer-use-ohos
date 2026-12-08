@@ -242,21 +242,6 @@ run_request() { # $1 = req 文件
   }
 
   case "$OP" in
-    probe-local)
-      # 在**中继进程自身**的域里跑一段固定脚本（队列目录里的 probe-local.sh），
-      # 结果写 probe-local.log。不走 json_str，避免命令里的引号被 shell 解析坏掉。
-      if [ -f "$QUEUE/probe-local.sh" ]; then
-        # 探针必须有超时兜底：中继是单线程，任何阻塞命令都会让它整体卡住（有过一次）
-        if command -v timeout >/dev/null 2>&1; then
-          timeout 12 sh "$QUEUE/probe-local.sh" > "$QUEUE/probe-local.log" 2>&1
-        else
-          sh "$QUEUE/probe-local.sh" > "$QUEUE/probe-local.log" 2>&1
-        fi
-        step "echo probe-ran"
-      else
-        step "echo no-probe-script"
-      fi
-      ;;
     tcp-up)
       # 由中继自己拉起 TCP worker：它和本进程同域，能看见仓库里的脚本
       TCPW_PORT=$(json_str "$F" port)
