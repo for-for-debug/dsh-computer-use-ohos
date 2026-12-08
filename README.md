@@ -77,6 +77,31 @@ node tools/install.mjs --rollback  # 还原 profile 并删除包，重启 DSHM �
 
 ---
 
+## 相关项目 / Prior art
+
+设备自动化这一层**已经有人做了**，而且有几个比我们做得宽。写在这里是为了别人少走弯路，也为了把
+"我们到底新在哪"说清楚。
+
+| 项目 | 是什么 | 与我们的关系 |
+|---|---|---|
+| [growvv/uitest-sdk](https://github.com/growvv/uitest-sdk) | 鸿蒙 `uitest` 的 TypeScript 工具链：`uitest-sdk`（库）、`uitest-phone`（21 条命令的 CLI + stdio MCP + Agent Skill）、`uitest-console`（浏览器镜像 + 接管 + 审批收件箱）、`uitest-mirror`（纯投屏）。npm 已发布 | **重叠最多**。它的驱动层比我们完整：H.264 投屏、MP4 录制、跨进程 refs/leases、审批 UI 我们都没有 |
+| [codematrixer/hmdriver2](https://github.com/codematrixer/hmdriver2) | HarmonyOS NEXT 的 Python UI 自动化框架（★445） | 同层替代品。我们没依赖它，是因为插件跑在 Node 宿主里，且需要 `uitest` 原生命令的原始输出 |
+| Hypium | OpenHarmony 官方测试框架 | 官方路线，偏"写测试用例"；我们是"给模型实时操作" |
+| [hope68/LangChain-DeepAgents-Hypium-Agent](https://github.com/hope68/LangChain-DeepAgents-Hypium-Agent) | 用 LangChain/DeepAgents 驱动 Hypium 做鸿蒙 App 自动化测试 | 同为"AI 驱动设备"，但走 Python + MCP，不是 DSH 插件 |
+
+**这一层我们确实重复造了轮子**：`lib/ops.mjs` + `lib/tree.mjs` 里的 uitest 调用与布局解析，
+`uitest-sdk` 的 core 已经有更完整的实现。如果重来，这部分应当优先依赖它。
+
+**这一层之外我们没有重复**（GitHub 上搜 `deepseek-harness`、`dsh plugin` 是 0 结果）：
+
+| 能力 | 为什么别人没有 |
+|---|---|
+| 宿主进程内注册 21 个工具 | 别的方案都是"外部 CLI / MCP 服务"；DSH 插件是宿主里的 ESM 模块，工具直接进上下文，不经过 MCP 桥 |
+| 文件队列中继（`scripts/ohoscu-relay.sh`） | 我们的插件跑在**应用沙箱内**，`uitest`/`snapshot_display` 在这里 execve 就被拒；别人假设驱动端在 PC 侧，没有这个约束 |
+| Want / skills 语义任务（`ohoscu_task`） | 走应用自己声明的入口（`dsh://open`、`https://` 等），不依赖坐标；同层项目都是树/坐标驱动 |
+| 能力矩阵 + 黄金任务 | 18 项能力 × 15 条只读任务的实测基线（p50/p95），并诚实标注原生占比 0% |
+| 界面操作光感 | 用 `webServer.tapIndex` 往宿主 index 注入一层光带与胶囊，同层项目没有"宿主 UI"这个概念 |
+
 ## 三、起中继（一次性，之后常驻）
 
 在系统终端（HiShell）里：
