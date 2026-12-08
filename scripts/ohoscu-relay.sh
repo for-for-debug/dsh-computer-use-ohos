@@ -243,10 +243,14 @@ run_request() { # $1 = req 文件
 
   case "$OP" in
     probe-local)
-      # 在**中继进程自身**的域里跑命令（不是 hdc shell），结果写队列目录供插件读取
-      PL_CMD=$(json_str "$F" cmd)
-      { echo "=== uid=$(id -un 2>/dev/null) ==="; sh -c "$PL_CMD" 2>&1; } > "$QUEUE/probe-local.log" 2>&1
-      step "echo probe-done"
+      # 在**中继进程自身**的域里跑一段固定脚本（队列目录里的 probe-local.sh），
+      # 结果写 probe-local.log。不走 json_str，避免命令里的引号被 shell 解析坏掉。
+      if [ -f "$QUEUE/probe-local.sh" ]; then
+        sh "$QUEUE/probe-local.sh" > "$QUEUE/probe-local.log" 2>&1
+        step "echo probe-ran"
+      else
+        step "echo no-probe-script"
+      fi
       ;;
     tcp-up)
       # 由中继自己拉起 TCP worker：它和本进程同域，能看见仓库里的脚本

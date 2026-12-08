@@ -442,3 +442,33 @@ netcat 一次性模式做不到）。否则 TCP 这一层只带来解耦收益�
 
 验证方式已加进中继：`op=probe-local`，在**中继进程自身域**里跑命令并写 `$QUEUE/probe-local.log`。
 （首次运行 `json_str` 取值没拿到命令，日志为空 —— 探针本身有 bug，结论待补。）
+
+### 验证结果（2026-12-08，中继自身域探针）
+
+`op=probe-local` 在**中继进程自身的域**里跑固定脚本（`$QUEUE/probe-local.sh`），实测：
+
+```
+--- node 可见性 ---
+-rwxr-xr-x 1 installs installs 117527256 /data/service/hnp/hmos-clt.org/.../node/bin/node
+--- node 可执行性 ---
+NODE-OK v24.18.1 uid 20020101
+--- uitest ---
+no-uitest-in-PATH
+uitest: inaccessible or not found
+```
+
+两个结论：
+
+1. **Node 能在中继域里跑**（v24.18.1）——"持久 socket 运行时"这台机器上本来就有，不必去 GitHub 找；
+2. **`uitest` 不在中继域可执行**，特权腿其实是 **`hdc shell`**（中继的 op 全部经它转发）。
+   所以 Node worker 只能省掉"传输"那 450ms，**省不掉每次 `hdc` 进程启动**。
+
+### 因此下一步该这么做（而不是换运行时）
+
+Node worker 里**常驻一条 `hdc shell` 交互会话**（`hdc shell` 不带命令就是交互模式），
+把 `uitest ...` 逐条喂进去、按标记切分输出。这样同时消掉：
+
+- 传输：一条 TCP 长连接（~30ms）
+- 特权腿：一次 `hdc` 启动（每次几百 ms）→ 变成一次常驻
+
+两项加起来才是真正的延迟收益；只换传输只能打平（已实测 550ms vs 520ms）。
