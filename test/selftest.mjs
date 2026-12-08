@@ -382,6 +382,51 @@ try {
 }
 
 // ── 汇总 ───────────────────────────────────────────────────────────────────
+
+// ── ref 缓存：命中/失效/TTL（不碰设备，直接喂假树）────────────────────────
+await check('ref 缓存：tree 后按 nodeId 定位不再 dump', async () => {
+  const { Runner } = await import('../lib/ops.mjs')
+  const r = new Runner({ queueRoot: '/tmp/ohoscu-cache-test' })
+  let dumps = 0
+  const tree = await fixtureTree()
+  // 模拟真实 tree()：返回树的同时写缓存
+  r.tree = async () => { dumps++; r._treeCache = { at: Date.now(), tree }; return { ok: true, tree } }
+  await r.tree()
+  const hit = await r.clickTarget({ nodeId: 'n2' }, { dryRun: true })
+  assert.equal(hit.ok, true)
+  assert.equal(hit.cached, true)
+  assert.equal(dumps, 1, '按 ref 定位不应再 dump')
+})
+
+await check('ref 缓存：变更动作后失效，会重新 dump', async () => {
+  const { Runner } = await import('../lib/ops.mjs')
+  const r = new Runner({ queueRoot: '/tmp/ohoscu-cache-test' })
+  let dumps = 0
+  const tree = await fixtureTree()
+  r.tree = async () => { dumps++; r._treeCache = { at: Date.now(), tree }; return { ok: true, tree } }
+  await r.tree()
+  r.invalidateTree()          // 等价于发生过一次 click/swipe/text
+  const res = await r.clickTarget({ nodeId: 'n2' }, { dryRun: true })
+  assert.equal(res.ok, true)
+  assert.equal(dumps, 2, '失效后应重新 dump')
+  assert.equal(res.cached, false)
+})
+
+await check('ref 缓存：超过 TTL 自动失效', async () => {
+  const { Runner } = await import('../lib/ops.mjs')
+  const r = new Runner({ queueRoot: '/tmp/ohoscu-cache-test' })
+  r.treeCacheMs = 0
+  r._treeCache = { at: Date.now() - 10, tree: await fixtureTree() }
+  assert.equal(r.cachedTree(), undefined, 'TTL 到了不应命中')
+})
+
+async function fixtureTree() {
+  const { parseLayout } = await import('../lib/tree.mjs')
+  const { readFile } = await import('node:fs/promises')
+  const json = JSON.parse(await readFile(new URL('./fixtures/layout.json', import.meta.url), 'utf8'))
+  return parseLayout(json)
+}
+
 const failed = results.filter((r) => !r.ok)
 for (const r of results) {
   process.stdout.write(`${r.ok ? '✓' : '✗'} ${r.name}${r.ok ? '' : `\n    ${r.error}`}\n`)

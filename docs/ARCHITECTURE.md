@@ -300,3 +300,109 @@ setTargetBundleName([...]) / AccessibilityElement.executeAction(...)
 8. **策略覆盖面**（中）：当前只覆盖三类高风险动作；`type_text` 到密码框、点击支付按钮这类“语义高风险”尚未识别，需要界面语义标注或应用配合。
 9. **语义任务缺回调闭环**（中）：`tasks.want` 目前只能验证“前台变了/窗口对了”，拿不到目标应用对任务结果的回报。
    要真正闭环，需要目标应用提供回调 action 或结果查询入口——这是 B 路线唯一的已知缺口。
+
+## 十三·补 中继队列的实测开销与改造方向（2026-12-08）
+
+### 测出来的数
+
+| 项 | 数值 | 怎么测 |
+|---|---|---|
+| 一次 `ping` 端到端（文件队列） | **518 / 517 / 627 ms** | `Runner.ping()` 前后取时间戳，3 次 |
+| 调细轮询后（中继 0.2→0.05s、客户端 120→40ms） | **427 / 444 / 470 / 483 ms** | 同上，5 次 |
+| 单次整屏树 `tree.merged` | ~1.9 s | 黄金任务 |
+| 中继空闲轮询 | 0.05 s/轮 | `scripts/ohoscu-relay.sh` |
+
+结论：**把 sleep 调细只拿回 10%~15%**，说明那 450ms 不是"等轮询"，而是每轮要做的事——
+读 `relay.json` 判活、尝试打开响应文件、原子写请求文件——在鸿蒙的 fs 上每次都要十几到几十毫秒。
+
+### 为什么不能去掉中继
+
+| 尝试 | 结果 |
+|---|---|
+| 沙箱内直接跑 `hdc`（CLT 真身） | `list targets` 为空、`shell` 无输出 —— hdc 服务端在沙箱里起不来 |
+| 沙箱内直接跑 `uitest` / `snapshot_display` / `hidumper` | `execve` 被拒（EACCES，SELinux 域限制） |
+| 让 HiShell 用 Want 参数代跑命令 | 试了 `command` / `cmd` / `cmds` / `script` / `run` / `exec` / `args` / `shellCommand` 八个参数名，全部无效 |
+| 无 shell 启动的特权通道 | 不存在。系统终端里那个进程是唯一入口 |
+
+同层项目也逃不掉这一条：`growvv/uitest-sdk` 的 agent 是**原生二进制**
+（`uitest_agent_v1.1.10.so`，600 KB，来源标注为 DevEco Testing 自带资源），
+同样要由 shell 起起来，客户端再用 `hdc fport tcp:8012` 连。差别只在**传输层**：
+它用 TCP 帧协议，我们用文件。
+
+### 真正的改造方向（按收益排序）
+
+1. **文件队列 → FIFO 或 TCP**：中继阻塞在 `read` 上、客户端写完就阻塞等应答，
+   可把每次往返从 ~450ms 压到 ~30ms，并一并消掉"响应文件残留 / 30 秒 in-flight 判死"这类问题。
+   设备侧已确认有 `/bin/netcat`、`toybox`；FIFO 需再验 `mkfifo` 在 shell 域的行为。
+2. **借用 uitest-sdk 的 ref/observe 模型**：`observe` 一次拿树并缓存，后续 `act` 用 ref 定位，
+   不必每次动作都重新 dump（我们现在的 `click {nodeId}` 会内部再 dump 一次，约 1.9s）。
+3. **投屏/录制不要自己写**：直接用 `scrcpy` 方案（他们的 `libscreen_casting.z.so`）或不做。
+
+### 反向 TCP：实测可行的下一代传输（2026-12-08）
+
+两个方向的实测结论，决定了改造该往哪走：
+
+| 方向 | 做法 | 结果 |
+|---|---|---|
+| shell 监听 → 沙箱连接 | `/bin/netcat -L -p 18012 handler` | ❌ **`netcat: bind: Permission denied`**（shell 域没有网络监听权限） |
+| **沙箱监听 → shell 连接** | 沙箱 `net.listen(18901)` + shell `echo … \| /bin/netcat 127.0.0.1 18901` | ✅ 沙箱收到 `["conn","data:hello-from-shell"]` |
+
+也就是说：**把队列的收发方向反过来就成立**。DSHM 应用有 `ohos.permission.INTERNET`，
+监听没问题（面板的 8899/3120 已经在用）；shell 侧只需要主动 connect，不需要 bind。
+
+#### 协议草案（两连接/请求，零文件）
+
+```
+1) shell:  req=$(echo GET | netcat 127.0.0.1 8901)     # 取一条待办，app 无待办就回空行
+2) shell:  out=$(dispatch "$req")                        # 现有 op 分发逻辑原样复用
+3) shell:  echo "$out" | netcat 127.0.0.1 8901           # 回填结果
+```
+
+- 每步是一次 TCP 往返，实测 connect+data ≈ **14ms**（对比文件队列的 450ms）；
+- 不再需要 `relay.json` 心跳、响应文件清理、30s in-flight 判死；
+- shell 侧是 `while :; do …; sleep 0.05; done`，仍是那个必须由终端起的进程，但更薄、更快；
+- 断线语义变简单：connect 失败 = 中继没起；app 重启 = shell 侧下一轮自然重连。
+
+#### DSHM 的 MCP 客户端支持 `streamable-http`
+
+`@deepseek-ai/dsh-mcp-client` 支持两种传输：`stdio`（fork 子进程）与 `streamable-http`（连 URL）。
+沙箱里 fork 出来的 MCP server 仍在应用域，跑不了 `uitest`；所以**纯 MCP 路线不解决域限制**，
+但 `streamable-http` 说明宿主能连 `127.0.0.1:PORT`——和上面的反向 TCP 是同一个可行方向。
+真要走 MCP，需要 shell 侧跑起一个真正的 HTTP 服务，而 shell 域**不能监听**，因此仍然得靠
+"app 监听 + shell 连接"这一反转型，由 app 侧把 MCP 语义转成设备动作。
+
+### v0.9 落地情况（2026-12-08）
+
+**已完成并实测：ref 缓存**
+
+| 动作 | 耗时 |
+|---|---|
+| 整屏 dump 一次 | 2075 ms（624 节点） |
+| 用 `{nodeId}` 定位（命中缓存） | **1 ms** |
+| 用 `{text}` 定位（命中缓存） | **4 ms** |
+
+- 缓存只在 `tree()` 返回**完整整屏树**时写入（按窗口/按屏取的树坐标是局部的，不缓存）；
+- `click / dblclick / longclick / swipe / dircFling / scroll / text / key / keys / app / uiInputRaw / tconn`
+  这 12 个会改界面的动作一发生就失效；
+- 另有 TTL 兜底：`OHOSCU_TREE_TTL_MS`（默认 8000）。
+- 依据：同层项目 `growvv/uitest-sdk` 的 `observe` + `act` 就是这个模型。
+
+**已完成代码 + 单测、但端到端被一个新约束挡住：反向 TCP**
+
+代码已就位：`lib/tcp.mjs`（协议编解码 + bridge，6 项单测全过）、
+`scripts/ohoscu-relay.sh --tcp`（复用 `run_request`）、`Runner` 的 `transport:'tcp'` 开关。
+
+挡路的是**路径可见性**（实测）：
+
+```
+$ id -un                      → shell
+$ ls -ld /storage/Users/currentUser/DSHM                → No such file or directory
+$ ls -ld /storage/.../profiles/ondevice/node_modules/…  → Permission denied
+$ ls -ld /data/local/tmp                                → 可读写
+```
+
+也就是说：**跑在 shell 域的中继看不到仓库目录**，TCP worker 无法从那里启动。
+（现有文件队列中继之所以能跑，是启动器在 HiShell 里从它当时可见的路径拉起的。）
+
+下一步只有一条：让插件把 worker 脚本**复制到 shell 能读的目录**（队列目录或 `/data/local/tmp`），
+再由现有中继用 `shell` 能力就地启动。这一步很小，但要一次完整的端到端验证。

@@ -1,6 +1,6 @@
 {
   "name": "dsh-computer-use-ohos",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "HarmonyOS PC computer use for DeepSeek Harness: accessibility tree, input injection, screenshots, app lifecycle, plus PC-native window management, multi-display (cast/extended screen) and multi-device (hdc targets) — the HarmonyOS adaptation of dsh-computer-use-win.",
   "type": "module",
   "main": "lib/index.mjs",

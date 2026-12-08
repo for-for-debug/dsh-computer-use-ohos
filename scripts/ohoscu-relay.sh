@@ -26,6 +26,8 @@ QUEUE="$QUEUE_DEFAULT"
 PORT=""
 MODE="auto"
 ONCE=0
+TCP_MODE=0
+TCP_PORT=8901
 TMP="${OHOSCU_TMP:-/data/local/tmp}"
 HDC="${OHOSCU_HDC:-}"
 
@@ -35,6 +37,8 @@ while [ $# -gt 0 ]; do
     --port) PORT="$2"; shift 2;;
     --mode) MODE="$2"; shift 2;;
     --once) ONCE=1; shift;;
+    --tcp) TCP_MODE=1; shift;;
+    --tcp-port) TCP_PORT="$2"; shift 2;;
     -h|--help) sed -n '2,20p' "$0"; exit 0;;
     *) echo "未知参数: $1"; exit 2;;
   esac
@@ -443,6 +447,36 @@ heartbeat
 printf '%s relay-start mode=%s hdc=%s pid=%s\n' "$(date +%H:%M:%S)" "$MODE_RESOLVED" "$HDC" "$$" >> "$QUEUE/relay.log" 2>/dev/null
 log "开始轮询（Ctrl-C 退出）"
 
+
+# ── TCP 模式：反向连接（插件侧监听，我们连进去取活）────────────────────────
+# 协议见 lib/tcp.mjs 顶部注释：GET 取一条 → 执行 → RES <id> + 一行 JSON 回填。
+if [ "$TCP_MODE" -eq 1 ]; then
+  log "TCP 模式：连接 127.0.0.1:$TCP_PORT 取活"
+  printf '%s relay-start mode=tcp port=%s pid=%s\n' "$(date +%H:%M:%S)" "$TCP_PORT" "$$" >> "$QUEUE/relay.log" 2>/dev/null
+  while :; do
+    LINE=$(printf 'GET\n' | /bin/netcat 127.0.0.1 "$TCP_PORT" 2>/dev/null | head -1)
+    if [ -z "$LINE" ]; then
+      # 插件侧还没监听/刚重启：轻量重试
+      sleep 1
+      continue
+    fi
+    case "$LINE" in
+      -) sleep 0.08 2>/dev/null || sleep 1; continue;;
+    esac
+    REQ_ID=${LINE%%	*}
+    REQ_JSON=${LINE#*	}
+    if [ -z "$REQ_ID" ] || [ "$REQ_ID" = "$REQ_JSON" ]; then sleep 0.2; continue; fi
+    F="$REQ/$REQ_ID.json"
+    PREV_IFS=$IFS; IFS=; printf '%s' "$REQ_JSON" > "$F"; IFS=$PREV_IFS
+    run_request "$F"
+    if [ -f "$RES/$REQ_ID.json" ]; then
+      { printf 'RES %s\n' "$REQ_ID"; cat "$RES/$REQ_ID.json"; printf '\n'; } | /bin/netcat 127.0.0.1 "$TCP_PORT" 2>/dev/null
+    else
+      { printf 'RES %s\n' "$REQ_ID"; printf '{"ok":false,"code":"no-result","error":"中继没产出结果"}\n'; } | /bin/netcat 127.0.0.1 "$TCP_PORT" 2>/dev/null
+    fi
+  done
+fi
+
 while :; do
   heartbeat
   # 每 50 轮（约 10 秒）看一次脚本有没有被改过：改过就带着原参数 exec 自己
@@ -466,5 +500,5 @@ while :; do
     run_request "$F"
   done
   if [ "$ONCE" -eq 1 ]; then log "--once：本轮结束"; exit 0; fi
-  sleep 0.2 2>/dev/null || sleep 1
+  sleep 0.05 2>/dev/null || sleep 0.2 2>/dev/null || sleep 1
 done
